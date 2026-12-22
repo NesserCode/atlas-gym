@@ -124,6 +124,8 @@ nav.tabs button.on{color:var(--orange)}
 .pad{display:grid;grid-template-columns:repeat(3,74px);gap:14px}
 .pad button{height:74px;border-radius:50%;background:var(--dark2);color:#F3F1EC;font-size:27px;font-weight:600;display:grid;place-items:center}
 .pad button.blank{background:transparent}
+.pad button:active{background:#3A4754;transform:scale(.94)}
+.pad button{transition:transform .08s,background .08s;touch-action:manipulation;-webkit-user-select:none;user-select:none}
 .conn{width:100%;max-width:420px;text-align:left;margin-top:14px}
 .conn .f label{color:#C3CBD2}
 .conn .f input{background:#1E2933;border-color:#34414D;color:#F3F1EC}
@@ -135,7 +137,7 @@ nav.tabs button.on{color:var(--orange)}
 <div id="app"></div>
 <script>
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const COLS = {
   Rutinas: ['RutinaID','Nombre','Dias','Ejercicios','Activa','FechaCreacion','FechaArchivo'],
   Ejercicios: ['EjercicioID','Nombre','Activo','FechaCreacion'],
@@ -619,12 +621,21 @@ function vConexion(){
 }
 function vPin(set){
   const title = set ? (pinFirst ? 'Repite tu PIN' : 'Crea tu PIN') : 'Ingresa tu PIN';
-  const sub = pinMsg || (set ? 'Lo pediremos cada vez que abras la app.' : '');
+  const sub = pinMsg || pinSub(set);
   const keys = ['1','2','3','4','5','6','7','8','9','','0','del'];
-  return `<div class="splash"><div class="logo">${IC.logo}</div><h2>${title}</h2><p class="${pinMsg ? 'err' : ''}">${esc(sub)}</p>
-    <div class="dots">${[0,1,2,3].map(i => `<i class="${i < pinBuf.length ? 'on' : ''}"></i>`).join('')}</div>
+  return `<div class="splash"><div class="logo">${IC.logo}</div><h2>${title}</h2><p id="pmsg" class="${pinMsg ? 'err' : ''}">${esc(sub)}</p>
+    <div class="dots" id="pdots">${dotsHtml()}</div>
     <div class="pad">${keys.map(k => k === '' ? '<button class="blank" disabled></button>' : k === 'del' ? `<button data-a="pinKey" data-k="del" aria-label="Borrar">${IC.del}</button>` : `<button data-a="pinKey" data-k="${k}">${k}</button>`).join('')}</div>
     ${set && P.cancelable ? '<button class="btn ghost" data-a="back" style="margin-top:14px;width:auto">Cancelar</button>' : ''}</div>`;
+}
+const dotsHtml = () => [0,1,2,3].map(i => `<i class="${i < pinBuf.length ? 'on' : ''}"></i>`).join('');
+const pinSub = set => set ? 'Lo pediremos cada vez que abras la app.' : '';
+function paintPin(){
+  const d = document.getElementById('pdots');
+  if (!d) { render(); return; }
+  d.innerHTML = dotsHtml();
+  const m = document.getElementById('pmsg');
+  if (m) { m.textContent = pinMsg || pinSub(!locked && page === 'pinset'); m.className = pinMsg ? 'err' : ''; }
 }
 function vCargando(){ return `<div class="splash"><div class="logo">${IC.logo}</div><h2>ATLAS Gym</h2><p>Cargando tu rutina…</p></div>`; }
 function vError(){
@@ -741,12 +752,12 @@ async function doConnect(fromSettings){
 }
 async function sha(s){ const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,'0')).join(''); }
 async function pinKey(k){
-  if (k === 'del') { pinBuf = pinBuf.slice(0,-1); render(); return; }
+  if (k === 'del') { pinBuf = pinBuf.slice(0,-1); paintPin(); return; }
   if (pinBuf.length >= 4) return;
-  pinBuf += k; pinMsg = ''; render();
+  pinBuf += k; pinMsg = ''; paintPin();
   if (pinBuf.length < 4) return;
   const entered = pinBuf;
-  await new Promise(r => setTimeout(r, 120));
+  await new Promise(r => setTimeout(r, 90));
   if (locked) {
     const st = ls.get('gym.pin');
     if (st && await sha(st.s + entered) === st.h) { locked = false; pinBuf = ''; pinFails = 0; render(); if (Date.now() - lastLoad > 120000) refresh(true); }
@@ -853,7 +864,7 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]');
   if (!el) return;
   if (el.dataset.a === 'closeSheet' && e.target.closest('[data-stop]') && el.classList.contains('ov')) return;
-  if (el.disabled) return;
+  if (el.disabled || el.dataset.a === 'pinKey') return;
   e.preventDefault();
   const fn = A[el.dataset.a]; if (fn) fn(el.dataset);
 });
@@ -870,9 +881,13 @@ document.addEventListener('keydown', e => {
   else if (f === 'nuevo') { e.preventDefault(); A.createEx(); }
   else if (f === 'ren') { e.preventDefault(); A.doRename(); }
 });
+document.addEventListener('pointerdown', e => {
+  const el = e.target.closest('[data-a=pinKey]');
+  if (!el) return;
+  e.preventDefault();
+  pinKey(el.dataset.k);
+});
 ['gesturestart','gesturechange','gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
-let lastTouch = 0;
-document.addEventListener('touchend', e => { const n = Date.now(); if (n - lastTouch < 300 && !e.target.closest('input')) e.preventDefault(); lastTouch = n; }, {passive:false});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); if (outbox.length) flush(); return; }
   if (!conn) return;
