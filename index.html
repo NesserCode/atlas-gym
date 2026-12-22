@@ -49,6 +49,11 @@ svg{display:block}
 .done-card .ok{width:38px;height:38px;border-radius:50%;background:var(--green);color:#fff;display:grid;place-items:center;flex:none}
 .done-card .t{font-weight:800}
 .done-card .s{font-size:14px;color:#2F5A46}
+.pastbar{display:flex;align-items:center;gap:12px;background:var(--orangeBg);border-radius:18px;padding:12px 14px;margin-bottom:12px}
+.pastbar b{display:block;font-size:15px}
+.pastbar span{display:block;font-size:13px;color:#7A3A1E;margin-top:2px}
+.pastbar button{background:var(--orange);color:var(--dark);font-weight:800;font-size:14px;padding:9px 12px;border-radius:12px;flex:none}
+.f input[type=date]{min-height:50px}
 .links{display:flex;gap:16px;padding:6px 4px 0}
 .links button{color:var(--orange);font-weight:700;font-size:14px;padding:6px 0}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.97);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding:8px 6px calc(8px + env(safe-area-inset-bottom));z-index:5}
@@ -137,7 +142,7 @@ nav.tabs button.on{color:var(--orange)}
 <div id="app"></div>
 <script>
 'use strict';
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 const COLS = {
   Rutinas: ['RutinaID','Nombre','Dias','Ejercicios','Activa','FechaCreacion','FechaArchivo'],
   Ejercicios: ['EjercicioID','Nombre','Activo','FechaCreacion'],
@@ -203,7 +208,7 @@ let sheet = null;           // hoja inferior (selector o confirmación)
 let locked = false, pinBuf = '', pinMsg = '', pinFirst = '', pinFails = 0;
 let flushing = false, inflight = 0, failCount = 0, retryT = null, syncState = '', syncErr = '';
 let offline = false, lastLoad = 0, hiddenAt = 0, loadError = '', connBusy = false;
-let todayExtras = [], histSeg = 'dias', exQuery = '', toastT = null;
+let todayExtras = {d:'', ids:[]}, workDate = null, histSeg = 'dias', exQuery = '', toastT = null;
 let confirmFn = null;
 
 /* ---------- datos ---------- */
@@ -241,6 +246,15 @@ function sessions(id){
     return {fecha: f, series: ss, max: Math.max(...ss.map(s => s.Peso)), reps: ss.reduce((a,s) => a + s.Reps, 0)};
   });
 }
+// Día que se está registrando: hoy, el que eligió el usuario, o ayer si es de madrugada y ayer ya entrenó.
+function regDate(){
+  if (workDate) return workDate;
+  const n = new Date();
+  if (n.getHours() < 4) { const y = ymd(addD(n, -1)); if (asisOn(y) && !asisOn(ymd(n))) return y; }
+  return ymd(n);
+}
+const diaTxt = d => d === today() ? 'hoy' : (d === ymd(addD(new Date(), -1)) ? 'ayer' : 'el ' + fCorto(d));
+const horaAsis = a => String(a.FechaHora || '').slice(0,10) === a.Fecha ? 'Asistencia marcada · ' + hora(a.FechaHora) : 'Asistencia marcada';
 const dayName = i => { const rs = rutsForDay(i); return rs.length ? rs.map(r => r.Nombre).join(' / ') : ''; };
 
 /* ---------- guardado: cambios locales al instante + cola hacia la hoja ---------- */
@@ -399,27 +413,31 @@ function weekStrip(mode){
 }
 
 function vHoy(){
-  const t = today(), i = wd(parseD(t)), rs = rutsForDay(i), asis = asisOn(t);
+  const t = regDate(), past = t !== today(), i = wd(parseD(t)), rs = rutsForDay(i), asis = asisOn(t);
   const plan = planDays();
-  let sub = rs.length ? 'Hoy toca: <b>' + esc(rs.map(r => r.Nombre).join(' o ')) + '</b>' : (activeRut().length ? 'Hoy no te toca: descansa o compensa un día.' : 'Arma tu rutina para empezar.');
+  let sub = past
+    ? (rs.length ? 'Ese día tocaba: <b>' + esc(rs.map(r => r.Nombre).join(' o ')) + '</b>' : 'Ese día no tocaba rutina.')
+    : (rs.length ? 'Hoy toca: <b>' + esc(rs.map(r => r.Nombre).join(' o ')) + '</b>' : (activeRut().length ? 'Hoy no te toca: descansa o compensa un día.' : 'Arma tu rutina para empezar.'));
   let h = header(esc(fLargo(t)), sub, {gear:true}) + '<main class="wrap">';
+  if (past) h += `<div class="pastbar"><div class="grow"><b>Estás registrando ${esc(diaTxt(t))}</b><span>${workDate ? 'Lo que anotes queda con esa fecha.' : 'Pasada la medianoche sigues en el entrenamiento de ayer.'}</span></div><button data-a="toToday">Ir a hoy</button></div>`;
   if (!activeRut().length && !asis) {
     h += `<div class="card"><div class="row" style="border:0;padding:4px 2px"><div class="grow"><div class="t">Arma tu rutina</div><div class="s">Elige qué días vas y qué ejercicios hace cada día.</div></div></div><div class="gap"></div><button class="btn" data-a="tab" data-t="rutina">Crear mi rutina</button></div>`;
   }
   if (!asis) {
     if (activeRut().length) {
-      h += `<button class="btn" data-a="marcar">Voy hoy: marcar asistencia</button>`;
-      h += `<button class="btn ghost" data-a="pickRut">${rs.length ? 'Hice otra rutina' : '¿Qué rutina vas a hacer?'}</button>`;
+      h += `<button class="btn" data-a="marcar">${past ? 'Marcar asistencia de ese día' : 'Voy hoy: marcar asistencia'}</button>`;
+      h += `<button class="btn ghost" data-a="pickRut">${rs.length ? 'Hice otra rutina' : (past ? '¿Qué rutina hiciste?' : '¿Qué rutina vas a hacer?')}</button>`;
     } else h += `<button class="btn line" data-a="marcarLibre">Marcar asistencia sin rutina</button>`;
   } else {
-    h += `<div class="done-card"><div class="ok">${IC.check}</div><div class="grow"><div class="t">Asistencia marcada · ${esc(hora(asis.FechaHora))}</div><div class="s">${esc(rutName(asis.RutinaID))}</div></div></div>`;
+    h += `<div class="done-card"><div class="ok">${IC.check}</div><div class="grow"><div class="t">${esc(horaAsis(asis))}</div><div class="s">${esc(rutName(asis.RutinaID))}</div></div></div>`;
     h += `<div class="links"><button data-a="pickRut">Cambiar rutina</button>${db.Series.some(s => s.AsistenciaID === asis.AsistenciaID) ? '' : '<button data-a="quitarAsis">Quitar asistencia</button>'}</div>`;
     const ids = todayExIds(asis);
-    h += `<div class="sec">Ejercicios de hoy</div>`;
+    h += `<div class="sec">${past ? 'Ejercicios del ' + esc(fCorto(t)) : 'Ejercicios de hoy'}</div>`;
     if (ids.length) h += `<div class="list">${ids.map(id => exRow(id, asis)).join('')}</div>`;
     else h += `<div class="list"><div class="empty">Esta rutina aún no tiene ejercicios.</div></div>`;
     h += `<button class="btn ghost" data-a="pickExHoy">+ Otro ejercicio</button>`;
   }
+  h += `<button class="btn ghost" data-a="pickDate" style="color:var(--muted);font-size:15px">${past ? 'Cambiar de día' : 'Registrar un día anterior'}</button>`;
   const ms = mensajes().slice(0, 2);
   if (ms.length && plan.size) h += `<div class="sec">Tu progreso <button data-a="tab" data-t="progreso">Ver todo</button></div>` + ms.map(msgHtml).join('');
   return h + '</main>' + tabs();
@@ -428,13 +446,13 @@ function todayExIds(asis){
   const base = rutExIds(rut(asis.RutinaID)).filter(id => ex(id) && ex(id).Activo);
   const hechos = db.Series.filter(s => s.AsistenciaID === asis.AsistenciaID).map(s => s.EjercicioID);
   const all = base.slice();
-  hechos.concat(todayExtras).forEach(id => { if (ex(id) && !all.includes(id)) all.push(id); });
+  hechos.concat(todayExtras.d === asis.Fecha ? todayExtras.ids : []).forEach(id => { if (ex(id) && !all.includes(id)) all.push(id); });
   return all;
 }
 function exRow(id, asis){
   const hoy = db.Series.filter(s => s.EjercicioID === id && s.AsistenciaID === asis.AsistenciaID);
   let s;
-  if (hoy.length) s = `<div class="s hot">Hoy: ${hoy.length} ${hoy.length === 1 ? 'serie' : 'series'} · máx ${pesoTxt(Math.max(...hoy.map(x => x.Peso)))}</div>`;
+  if (hoy.length) s = `<div class="s hot">${asis.Fecha === today() ? 'Hoy' : esc(fDia(asis.Fecha))}: ${hoy.length} ${hoy.length === 1 ? 'serie' : 'series'} · máx ${pesoTxt(Math.max(...hoy.map(x => x.Peso)))}</div>`;
   else {
     const ss = sessions(id).filter(x => x.fecha < asis.Fecha), l = ss[ss.length-1];
     s = `<div class="s">${l ? 'Última vez: ' + resumen(l) : 'Sin registros aún'}</div>`;
@@ -451,20 +469,20 @@ function resumen(sess){
 function vEjercicio(){
   const id = P.id, e = ex(id);
   if (!e) return header('Ejercicio', '', {back:true}) + '<main class="wrap"><div class="empty">Este ejercicio ya no existe.</div></main>';
-  const t = today(), asis = asisOn(t), ss = sessions(id);
+  const t = regDate(), past = t !== today(), asis = asisOn(t), ss = sessions(id);
   const rec = ss.length ? Math.max(...ss.map(s => s.max)) : 0;
   let h = header(esc(e.Nombre), rec > 0 ? 'Récord: <b>' + kg(rec) + ' kg</b>' : (ss.length ? '' : 'Aún sin registros'), {back:true}) + '<main class="wrap">';
   const prev = ss.filter(s => s.fecha < t), last = prev[prev.length-1];
   if (asis) {
     const hoy = db.Series.filter(s => s.EjercicioID === id && s.AsistenciaID === asis.AsistenciaID).sort((a,b) => a.Serie - b.Serie);
     const maxPrev = prev.length ? Math.max(...prev.map(s => s.max)) : null;
-    h += `<div class="sec">Hoy</div><div class="card" style="padding:6px 14px 14px">`;
+    h += `<div class="sec">${past ? esc(fCorto(t)) + ' · día anterior' : 'Hoy'}</div><div class="card" style="padding:6px 14px 14px">`;
     h += hoy.length ? hoy.map(s => `<div class="ser"><span class="n">Serie ${s.Serie}</span><span class="v">${pesoTxt(s.Peso)} × ${s.Reps}</span>${maxPrev !== null && s.Peso > maxPrev ? '<span class="rec">RÉCORD</span>' : ''}<button class="x" data-a="delSerie" data-id="${esc(s.SerieID)}" aria-label="Borrar serie">${IC.x}</button></div>`).join('')
-                    : `<div class="note" style="margin:10px 2px 0">Anota cada serie al terminarla. La fecha de hoy se guarda sola.</div>`;
+                    : `<div class="note" style="margin:10px 2px 0">${past ? 'Lo que anotes queda con fecha del ' + esc(fCorto(t)) + '.' : 'Anota cada serie al terminarla. La fecha de hoy se guarda sola.'}</div>`;
     h += `<div class="addf"><div class="f"><label for="fpeso">Peso (kg)</label><input id="fpeso" data-f="peso" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(form.peso)}"></div><div class="f"><label for="freps">Repeticiones</label><input id="freps" data-f="reps" inputmode="numeric" autocomplete="off" placeholder="0" value="${esc(form.reps)}"></div></div>`;
     h += `<div class="gap"></div><button class="btn" data-a="addSerie">Agregar serie ${hoy.length + 1}</button></div>`;
   } else {
-    h += `<div class="card"><div class="note" style="margin:0 0 12px">Marca tu asistencia de hoy para anotar series.</div><button class="btn" data-a="marcar">Marcar asistencia</button></div>`;
+    h += `<div class="card"><div class="note" style="margin:0 0 12px">Marca tu asistencia de ${esc(diaTxt(t))} para anotar series.</div><button class="btn" data-a="marcar">Marcar asistencia</button></div>`;
   }
   if (last) {
     h += `<div class="sec">Última vez · ${esc(fCorto(last.fecha))}</div><div class="card" style="padding:4px 14px">${last.series.map(s => `<div class="ser"><span class="n">Serie ${s.Serie}</span><span class="v" style="font-weight:700">${pesoTxt(s.Peso)} × ${s.Reps}</span></div>`).join('')}</div>`;
@@ -528,13 +546,13 @@ function vDia(){
   if (!a) return header('Día', '', {back:true}) + '<main class="wrap"><div class="empty">Este día ya no existe.</div></main>';
   const ss = db.Series.filter(s => s.AsistenciaID === a.AsistenciaID);
   const ids = [...new Set(ss.map(s => s.EjercicioID))];
-  let h = header(esc(fLargo(a.Fecha)), esc(rutName(a.RutinaID)) + ' · ' + esc(hora(a.FechaHora)), {back:true}) + '<main class="wrap">';
+  let h = header(esc(fLargo(a.Fecha)), esc(rutName(a.RutinaID)), {back:true}) + '<main class="wrap">';
   if (!ids.length) h += `<div class="list"><div class="empty">Ese día marcaste asistencia, pero no anotaste series.</div></div>`;
   ids.forEach(id => {
     const xs = ss.filter(s => s.EjercicioID === id).sort((x,y) => x.Serie - y.Serie);
     h += `<div class="sec">${esc(exName(id))} <button data-a="openEx" data-id="${esc(id)}">Ver ejercicio</button></div><div class="card" style="padding:4px 14px">${xs.map(s => `<div class="ser"><span class="n">Serie ${s.Serie}</span><span class="v" style="font-weight:700">${pesoTxt(s.Peso)} × ${s.Reps}</span></div>`).join('')}</div>`;
   });
-  h += `<div class="gap"></div><button class="btn danger" data-a="delDia">Borrar este día</button>`;
+  h += `<div class="gap"></div><button class="btn dark" data-a="editDia">Agregar o corregir series de este día</button><button class="btn danger" data-a="delDia">Borrar este día</button>`;
   return h + '</main>';
 }
 
@@ -648,6 +666,16 @@ function vSheet(){
   let h = `<div class="ov" data-a="closeSheet"><div class="sheet" data-stop="1">`;
   if (sheet.kind === 'confirm') {
     h += `<h3>${esc(sheet.title)}</h3><p class="note">${esc(sheet.text)}</p><button class="btn ${sheet.danger ? 'dark' : ''}" data-a="confirmOk">${esc(sheet.ok)}</button><button class="btn ghost" data-a="closeSheet">Cancelar</button>`;
+  } else if (sheet.kind === 'date') {
+    const n = new Date();
+    h += `<h3>¿Qué día quieres registrar?</h3><p class="note">Lo que anotes queda con la fecha que elijas.</p><div class="list">${[...Array(10)].map((_, k) => {
+      const d = ymd(addD(n, -k)), a = asisOn(d), i = wd(parseD(d));
+      const lab = k === 0 ? 'Hoy' : k === 1 ? 'Ayer' : fCorto(d);
+      const sub = a ? '✓ ' + rutName(a.RutinaID) : (dayName(i) ? 'Tocaba ' + dayName(i) : 'Descanso');
+      return `<button class="row" data-a="setDate" data-d="${d}"><div class="grow"><div class="t">${esc(lab)}${k > 1 ? '' : ' · ' + esc(fDia(d))}</div><div class="s${a ? ' hot' : ''}">${esc(sub)}</div></div><span class="chev">${IC.chev}</span></button>`;
+    }).join('')}</div>
+    <div class="addf"><div class="f"><label for="ffecha">Otra fecha</label><input id="ffecha" type="date" data-f="fecha" max="${today()}" value="${esc(form.fecha || '')}"></div><button class="btn dark" data-a="setDate">Ir</button></div>
+    <button class="btn ghost" data-a="closeSheet">Cancelar</button>`;
   } else if (sheet.kind === 'rename') {
     h += `<h3>Cambiar nombre</h3><div class="f"><input id="fren" data-f="ren" autocomplete="off" value="${esc(form.ren || '')}"></div><div class="gap"></div><button class="btn" data-a="doRename">Guardar</button><button class="btn ghost" data-a="closeSheet">Cancelar</button>`;
   } else if (sheet.kind === 'rut') {
@@ -702,13 +730,13 @@ function setTab(t){ tab = t; page = t; stack = []; P = {}; sheet = null; form = 
 
 /* ---------- acciones ---------- */
 function marcarCon(rid){
-  const t = today(), a = asisOn(t);
-  if (a) { put('Asistencia', {AsistenciaID: a.AsistenciaID, RutinaID: rid}); toast('Rutina de hoy: ' + rutName(rid)); }
-  else { put('Asistencia', {AsistenciaID: newId('A'), Fecha: t, FechaHora: ymdhm(new Date()), RutinaID: rid, Nota: ''}); toast('Asistencia marcada'); }
+  const t = regDate(), a = asisOn(t);
+  if (a) { put('Asistencia', {AsistenciaID: a.AsistenciaID, RutinaID: rid}); toast('Rutina: ' + rutName(rid)); }
+  else { put('Asistencia', {AsistenciaID: newId('A'), Fecha: t, FechaHora: ymdhm(new Date()), RutinaID: rid, Nota: ''}); toast(t === today() ? 'Asistencia marcada' : 'Asistencia marcada para ' + diaTxt(t)); }
   sheet = null; render();
 }
 function prefill(id){
-  const t = today(), asis = asisOn(t);
+  const t = regDate(), asis = asisOn(t);
   const hoy = asis ? db.Series.filter(s => s.EjercicioID === id && s.AsistenciaID === asis.AsistenciaID).sort((a,b) => a.Serie - b.Serie) : [];
   if (hoy.length) { const l = hoy[hoy.length-1]; return {peso: l.Peso ? kg(l.Peso) : '', reps: String(l.Reps)}; }
   const prev = sessions(id).filter(s => s.fecha < t), l = prev[prev.length-1];
@@ -727,7 +755,7 @@ function findOrCreateEx(nombre){
 }
 function addExTo(id){
   if (sheet.target === 'rut') { if (!P.edit.ex.includes(id)) P.edit.ex.push(id); }
-  else if (!todayExtras.includes(id)) todayExtras.push(id);
+  else { const d = regDate(); if (todayExtras.d !== d) todayExtras = {d, ids:[]}; if (!todayExtras.ids.includes(id)) todayExtras.ids.push(id); }
   form.nuevo = ''; sheet = null; render();
 }
 async function doConnect(fromSettings){
@@ -786,14 +814,14 @@ const A = {
   go: d => { if (d.p === 'ajustes') form = {}; go(d.p); },
   back: () => back(),
   marcar: () => {
-    const rs = rutsForDay(wd(parseD(today())));
+    const rs = rutsForDay(wd(parseD(regDate())));
     if (rs.length === 1) marcarCon(rs[0].RutinaID); else { sheet = {kind:'rut'}; render(); }
   },
   marcarLibre: () => marcarCon(''),
   pickRut: () => { sheet = {kind:'rut'}; render(); },
   chooseRut: d => marcarCon(d.id),
-  quitarAsis: () => askConfirm('¿Quitar la asistencia de hoy?', 'Hoy dejará de contar como día de gimnasio.', 'Quitar asistencia', () => { const a = asisOn(today()); if (a) remove('Asistencia', a.AsistenciaID); todayExtras = []; }),
-  pickExHoy: () => { const a = asisOn(today()); sheet = {kind:'ex', target:'hoy', exclude: a ? todayExIds(a) : []}; form.nuevo = ''; render(); },
+  quitarAsis: () => { const d = regDate(); askConfirm('¿Quitar la asistencia de ' + diaTxt(d) + '?', 'Ese día dejará de contar como día de gimnasio.', 'Quitar asistencia', () => { const a = asisOn(d); if (a) remove('Asistencia', a.AsistenciaID); todayExtras = {d:'', ids:[]}; }); },
+  pickExHoy: () => { const a = asisOn(regDate()); sheet = {kind:'ex', target:'hoy', exclude: a ? todayExIds(a) : []}; form.nuevo = ''; render(); },
   pickExRut: () => { sheet = {kind:'ex', target:'rut', exclude: P.edit.ex.slice()}; form.nuevo = ''; render(); },
   chooseEx: d => addExTo(d.id),
   createEx: () => { const id = findOrCreateEx(form.nuevo || ''); if (!id) { toast('Escribe el nombre del ejercicio'); return; } addExTo(id); },
@@ -801,7 +829,7 @@ const A = {
   addSerie: () => {
     const id = P.id, p = num(form.peso === '' || form.peso == null ? '0' : form.peso), r = Math.round(num(form.reps));
     if (!(p >= 0) || !(r > 0)) { toast('Escribe el peso y las repeticiones'); return; }
-    const t = today(), asis = asisOn(t);
+    const t = regDate(), asis = asisOn(t);
     if (!asis) { toast('Primero marca tu asistencia'); return; }
     const hoy = db.Series.filter(s => s.EjercicioID === id && s.AsistenciaID === asis.AsistenciaID);
     const prev = seriesOf(id).filter(s => s.Fecha < t);
@@ -828,6 +856,16 @@ const A = {
   },
   toggleEx: () => { const e = ex(P.id); put('Ejercicios', {EjercicioID: e.EjercicioID, Activo: !e.Activo}); render(); toast(e.Activo ? 'Ejercicio visible' : 'Ejercicio oculto · su historial se queda'); },
   seg: d => { histSeg = d.v; render(); },
+  pickDate: () => { form.fecha = ''; sheet = {kind:'date'}; render(); },
+  setDate: d => {
+    const f = d.d || form.fecha;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f || '')) { toast('Elige una fecha'); return; }
+    if (f > today()) { toast('No se puede registrar un día futuro'); return; }
+    workDate = f; todayExtras = {d:'', ids:[]}; sheet = null; form = {};
+    setTab('hoy'); if (f !== today()) toast('Registrando ' + diaTxt(f));
+  },
+  toToday: () => { workDate = today(); todayExtras = {d:'', ids:[]}; setTab('hoy'); },
+  editDia: () => { const a = db.Asistencia.find(x => x.AsistenciaID === P.id); if (!a) return; workDate = a.Fecha; todayExtras = {d:'', ids:[]}; setTab('hoy'); },
   openDia: d => go('dia', {id: d.id}),
   delDia: () => askConfirm('¿Borrar este día?', 'Se borran la asistencia y todas sus series. No se puede deshacer.', 'Borrar día', () => {
     const id = P.id; db.Series.filter(s => s.AsistenciaID === id).forEach(s => remove('Series', s.SerieID)); remove('Asistencia', id); back();
@@ -873,6 +911,7 @@ document.addEventListener('input', e => {
   if (f === 'q') { exQuery = e.target.value; const l = document.getElementById('exlist'); if (l) l.innerHTML = exList(); return; }
   form[f] = e.target.value;
 });
+document.addEventListener('change', e => { const f = e.target.dataset && e.target.dataset.f; if (f === 'fecha') form.fecha = e.target.value; });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter' || !e.target.dataset) return;
   const f = e.target.dataset.f;
@@ -893,7 +932,8 @@ document.addEventListener('visibilitychange', () => {
   if (!conn) return;
   const away = Date.now() - hiddenAt;
   if (hiddenAt && ls.get('gym.pin') && away > 60000) { locked = true; pinBuf = ''; pinMsg = ''; render(); }
-  if (hiddenAt && away > 120000 && !locked) refresh(true);
+  if (hiddenAt && away > 2 * 3600 * 1000) workDate = null;
+  if (hiddenAt && away > 120000 && !locked) { refresh(true); if (page === 'hoy') render(); }
   if (outbox.length) scheduleFlush(0);
 });
 window.addEventListener('online', () => { offline = false; if (outbox.length) scheduleFlush(0); else refresh(true); });
